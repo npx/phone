@@ -8,7 +8,7 @@ import { canListen, listenHelp } from '../speech.js';
 import { to } from '../routes.js';
 import { neighbors } from '../score.js';
 import { settings, markWord, wordStatus, isLearned, setLearned } from '../store.js';
-import { feedback, ipa, listenButtons, micButton } from '../practice.js';
+import { feedback, ipa, listenButtons, listeningStatus, micButton } from '../practice.js';
 
 /** How many practice words must be said correctly before a sound counts as learned. */
 const needed = (phoneme) => Math.min(3, phoneme.words.length);
@@ -41,6 +41,7 @@ function wordRow(phoneme, marked, onPass) {
         micButton({
           target: word,
           rivals: neighbors(word, settings.accent),
+          onState: (state) => fill(result, listeningStatus(state, word)),
           onResult: (verdict) => {
             if (verdict.pass) markWord(phoneme.id, word, verdict.verdict);
             fill(result, feedback(verdict, word, { lesson: phoneme.id }));
@@ -149,7 +150,7 @@ export function lessonView({ params: [id] }) {
       'section',
       { class: 'card' },
       h('h2', null, 'Practice words'),
-      h('p', { class: 'quiet' }, canListen() ? 'Listen first. Then tap the microphone and say the word.' : 'Listen, then repeat each word aloud.'),
+      h('p', { class: 'quiet' }, canListen() ? 'Listen first. Then tap the microphone, wait for “Listening”, and say the word once. It stops by itself and tells you what it heard.' : 'Listen, then repeat each word aloud.'),
       !canListen() && h('p', { class: 'note' }, listenHelp()),
       h('ul', { class: 'words' }, phoneme.words.map((marked) => wordRow(phoneme, marked, onPass))),
       state,

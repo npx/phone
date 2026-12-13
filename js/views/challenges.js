@@ -6,7 +6,7 @@ import { display } from '../data/lexicon.js';
 import { canListen, canSpeak, listenHelp } from '../speech.js';
 import { to } from '../routes.js';
 import { settings, bestOf, saveBest } from '../store.js';
-import { feedback, ipa, micButton, say } from '../practice.js';
+import { feedback, ipa, listeningStatus, micButton, say } from '../practice.js';
 
 const titleOf = (set) => set.groups[0].map(display).join(' · ');
 const forMe = (set) => settings.l1 === 'both' || set.l1.includes(settings.l1);
@@ -200,7 +200,7 @@ function speakRound(set) {
   const intro = () => {
     fill(box,
       h('h2', null, 'Say it'),
-      h('p', null, `Say each highlighted word. The app shows which word it heard — yours, or the one next to it. ${items.length} words.`),
+      h('p', null, `Tap the microphone and say the highlighted word once. It stops by itself and shows which word it heard — yours, or the one next to it. ${items.length} words.`),
       !canListen() && h('p', { class: 'note' }, listenHelp()),
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', disabled: !canListen(), onclick: start }, icon('mic'), 'Start speaking')),
     );
@@ -251,6 +251,8 @@ function speakRound(set) {
     const { group, target } = items[index];
     const rivals = group.filter((word) => word !== target);
     const heardRival = last && !last.pass && rivals.includes(last.heardKey) ? last.heardKey : null;
+    // Shows the prompt, then what the microphone is doing, then the feedback.
+    const status = h('div', { class: 'status-slot' }, last ? feedback(last, target) : h('p', { class: 'prompt' }, 'Tap the microphone and say ', h('strong', null, display(target)), ' once.'));
 
     fill(box,
       meter(index + (passed[index] ? 1 : 0), items.length, 'Words done'),
@@ -278,6 +280,7 @@ function speakRound(set) {
           target,
           rivals,
           large: true,
+          onState: (state) => fill(status, listeningStatus(state, target)),
           onResult: (result) => {
             last = result;
             if (result.pass) passed[index] = true;
@@ -285,7 +288,7 @@ function speakRound(set) {
           },
         }),
       ),
-      last ? feedback(last, target) : h('p', { class: 'prompt' }, 'Tap the microphone and say ', h('strong', null, display(target)), '.'),
+      status,
       h(
         'div',
         { class: 'actions' },

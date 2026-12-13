@@ -1,7 +1,7 @@
 // Settings: accent, first language, voice, and resetting progress.
 
 import { h, fill, icon, segmented } from '../ui.js';
-import { canListen, canSpeak, listenEngine, listenHelp, onSpeechChange, speak, usesHostVoice, voicesForAccent } from '../speech.js';
+import { canListen, canSpeak, listenEngine, listenHelp, onSpeechChange, onSpeechLog, speak, speechLog, speechSummary, usesHostVoice, voicesForAccent } from '../speech.js';
 import { settings, saveSettings, resetProgress } from '../store.js';
 
 export function settingsView({ rerender, onLeave }) {
@@ -26,6 +26,15 @@ export function settingsView({ rerender, onLeave }) {
   };
   showVoices();
   onLeave(onSpeechChange(showVoices));
+
+  // ---- troubleshooting: what the voice and the microphone did last ----
+  const logBox = h('pre', { class: 'log', tabindex: '0', 'aria-label': 'Speech log' });
+  const showLog = () => {
+    logBox.textContent = [speechSummary(), '', ...(speechLog.length ? speechLog : ['Nothing yet. Play a word or use the microphone, then come back here.'])].join('\n');
+  };
+  showLog();
+  onLeave(onSpeechLog(showLog));
+  onLeave(onSpeechChange(showLog));
 
   // ---- reset, with a second tap to confirm ----
   let armed = false;
@@ -94,6 +103,14 @@ export function settingsView({ rerender, onLeave }) {
         'This app itself stores nothing but your progress, on this device.',
       ),
       !canListen() && h('p', { class: 'note' }, listenHelp()),
+    ),
+
+    h(
+      'section',
+      { class: 'card' },
+      h('h2', null, 'Troubleshooting'),
+      h('p', { class: 'quiet' }, 'If you hear nothing, or the microphone does not react: try it once, then look here. This shows what the voice and the microphone did last.'),
+      logBox,
     ),
 
     h('section', { class: 'card' }, h('h2', null, 'Progress'), h('p', { class: 'quiet' }, 'Learned sounds and challenge scores are saved in this browser.'), reset),
