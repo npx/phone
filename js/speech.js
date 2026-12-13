@@ -126,7 +126,9 @@ export const usesHostVoice = () => !!hostVoice && (synthFailed || !synth || voic
 // ---- text to speech -----------------------------------------------------------
 
 let current = null; // keeps the utterance alive until it has finished
+let hasSpoken = false; // true once the browser has really started a word
 const busy = () => !!synth && (synth.speaking || synth.pending);
+const flags = () => `speaking=${synth.speaking} pending=${synth.pending} paused=${synth.paused}`;
 
 function speakViaHost(text, slow) {
   hostVoiceUsed = true;
@@ -153,6 +155,7 @@ export function speak(text, { slow = false } = {}) {
   let stopped = false;
   utterance.onstart = () => {
     started = true;
+    hasSpoken = true;
     log('voice: started');
   };
   utterance.onend = () => {
@@ -176,7 +179,7 @@ export function speak(text, { slow = false } = {}) {
   const start = () => {
     if (current !== utterance) return; // a newer word has taken over
     if (synth.paused) synth.resume();
-    log(`voice: say "${text}" with ${voice ? `${voice.name} (${utterance.lang})` : `the system voice (${utterance.lang})`}`);
+    log(`voice: say "${text}" with ${voice ? `${voice.name} (${utterance.lang})` : `the system voice (${utterance.lang})`} [${flags()}]`);
     synth.speak(utterance);
     setTimeout(() => {
       if (current !== utterance || started || stopped) return;
@@ -187,10 +190,13 @@ export function speak(text, { slow = false } = {}) {
 
   current = utterance;
   // Safari drops a word that is spoken right after cancel(), so cancel only
-  // when something is really playing, and then wait a moment.
+  // when something is really playing, and then wait a moment. Until the first
+  // word has played we must not wait: Safari only lets a tap start the voice.
   if (busy()) {
+    log(`voice: cancelling what was queued [${flags()}]`);
     synth.cancel();
-    setTimeout(start, 150);
+    if (hasSpoken) setTimeout(start, 150);
+    else start();
   } else {
     start();
   }
@@ -244,6 +250,7 @@ export function stopListening({ graceful = false } = {}) {
  */
 export function listen({ timeout = 7000, onState = () => {} } = {}) {
   stopListening();
+  if (busy()) log(`mic: the voice was still busy, cancelling it [${flags()}]`);
   stopSpeaking();
   if (host) return dictation ? listenViaHost(timeout, onState) : Promise.reject(fail('unsupported'));
   return Recognition ? listenViaBrowser(timeout, onState) : Promise.reject(fail('unsupported'));
@@ -255,19 +262,23 @@ const SETTLE_MS = 1100;
 // How long to wait for the microphone to open (the browser may be asking for permission).
 const OPEN_MS = 30000;
 
-function listenViaBrowser(timeout, onState) {
-  return new Promise((resolve, reject) => {
-    const rec = new Recognition();
-    rec.lang = langOf();
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.maxAlternatives = 5;
+// Safari is unreliable when every word gets a new recogniser, so the page
+// keeps one and uses it again and again.
+let recognizer = null;
+let lastEnd = Promise.resolve(); // settles when the running session has closed
 
+function listenViaBrowser(timeout, onState) {
+  const previous = lastEnd;
+  let closed;
+  lastEnd = new Promise((done) => (closed = done));
+
+  return new Promise((resolve, reject) => {
+    const rec = (recognizer ??= new Recognition());
     let guesses = [];
     let error = null;
     let open = false;
     let settle = null;
-    let limit = setTimeout(() => stop('the microphone did not open'), OPEN_MS);
+    let limit = null;
 
     const stop = (why) => {
       log(`mic: stopping (${why})`);
@@ -289,50 +300,72 @@ function listenViaBrowser(timeout, onState) {
       onState({ state: 'listening' });
     };
 
-    rec.onstart = () => opened('start');
-    rec.onaudiostart = () => opened('audio');
-    rec.onspeechstart = () => {
-      log('mic: speech detected');
-      if (!guesses.length) onState({ state: 'hearing', text: '' });
-    };
-    rec.onresult = (event) => {
-      opened('result');
-      const result = event.results[event.results.length - 1];
-      const texts = [];
-      for (let a = 0; a < result.length; a++) {
-        const text = result[a].transcript.trim();
-        if (text && !texts.includes(text)) texts.push(text);
+    const begin = () => {
+      rec.lang = langOf();
+      rec.continuous = false;
+      rec.interimResults = true;
+      rec.maxAlternatives = 5;
+
+      rec.onstart = () => opened('start');
+      rec.onaudiostart = () => opened('audiostart');
+      for (const name of ['soundstart', 'speechend', 'soundend', 'audioend', 'nomatch']) {
+        rec[`on${name}`] = () => log(`mic: ${name}`);
       }
-      if (!texts.length) return;
-      guesses = texts;
-      log(`mic: heard "${texts.join('" / "')}"${result.isFinal ? ' (final)' : ''}`);
-      onState({ state: 'hearing', text: texts[0] });
-      clearTimeout(settle);
-      if (result.isFinal) stop('final result');
-      else settle = setTimeout(() => stop('the guess is stable'), SETTLE_MS);
-    };
-    rec.onerror = (event) => {
-      error = event.error;
-      log(`mic: error "${event.error}"`);
-    };
-    rec.onend = () => {
-      clearTimeout(limit);
-      clearTimeout(settle);
-      if (active === rec) active = null;
-      log(`mic: closed, ${guesses.length ? 'with a result' : 'nothing heard'}`);
-      if (guesses.length && error !== 'aborted') resolve(guesses);
-      else reject(fail(error || 'no-speech'));
+      rec.onspeechstart = () => {
+        log('mic: speechstart');
+        if (!guesses.length) onState({ state: 'hearing', text: '' });
+      };
+      rec.onresult = (event) => {
+        opened('result');
+        const result = event.results[event.results.length - 1];
+        const texts = [];
+        for (let a = 0; a < result.length; a++) {
+          const text = result[a].transcript.trim();
+          if (text && !texts.includes(text)) texts.push(text);
+        }
+        if (!texts.length) return;
+        guesses = texts;
+        log(`mic: heard "${texts.join('" / "')}"${result.isFinal ? ' (final)' : ''}`);
+        onState({ state: 'hearing', text: texts[0] });
+        clearTimeout(settle);
+        if (result.isFinal) stop('final result');
+        else settle = setTimeout(() => stop('the guess is stable'), SETTLE_MS);
+      };
+      rec.onerror = (event) => {
+        error = event.error;
+        log(`mic: error "${event.error}"`);
+      };
+      rec.onend = () => {
+        clearTimeout(limit);
+        clearTimeout(settle);
+        if (active === rec) active = null;
+        log(`mic: closed, ${guesses.length ? 'with a result' : 'nothing heard'}`);
+        closed();
+        if (guesses.length && error !== 'aborted') resolve(guesses);
+        else reject(fail(error || 'no-speech'));
+      };
+
+      active = rec;
+      limit = setTimeout(() => stop('the microphone did not open'), OPEN_MS);
+      try {
+        log(`mic: starting (${rec.lang})`);
+        rec.start();
+      } catch (problem) {
+        clearTimeout(limit);
+        active = null;
+        log(`mic: could not start (${problem?.name ?? 'error'})`);
+        closed();
+        reject(fail('start-failed'));
+      }
     };
 
-    active = rec;
-    try {
-      log(`mic: starting (${rec.lang})`);
-      rec.start();
-    } catch (problem) {
-      clearTimeout(limit);
-      active = null;
-      log(`mic: could not start (${problem?.name ?? 'error'})`);
-      reject(fail('start-failed'));
+    // If the recogniser is still closing its last session, wait for that
+    // (but never longer than a second).
+    if (active) {
+      log('mic: waiting for the last session to close');
+      Promise.race([previous, new Promise((done) => setTimeout(done, 1000))]).then(begin);
+    } else {
+      begin();
     }
   });
 }
@@ -434,6 +467,7 @@ export const speechSummary = () =>
     `speech output: ${synth ? `${voices.length} voices, ${voicesForAccent().length} for ${langOf()}` : 'none'}`,
     `speech recognition: ${listenEngine() ?? 'none'}`,
     appleWebKit ? 'Safari engine' : '',
+    `${(userAgent.match(/\(([^)]+)\)/) ?? [])[1] ?? 'unknown device'}${(userAgent.match(/ (Version|Chrome|Firefox|CriOS|FxiOS|EdgiOS)\/[\d.]+/) ?? [''])[0]}`,
   ]
     .filter(Boolean)
     .join(' · ');

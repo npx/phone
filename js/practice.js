@@ -33,6 +33,7 @@ const ERRORS = {
 
 /** What the microphone is doing right now, as a line for the learner. */
 export function listeningStatus({ state, text }, target) {
+  if (state === 'cancelled') return null;
   const line =
     state === 'starting'
       ? 'Starting the microphone… If your browser asks, allow it.'
@@ -71,6 +72,8 @@ export function micButton({ target, rivals = [], onResult, onState = () => {}, l
     } catch (error) {
       if (error.code !== 'aborted') {
         onResult({ verdict: 'error', pass: false, message: ERRORS[error.code] ?? 'Speech recognition did not work this time. Please try again.' });
+      } else {
+        onState({ state: 'cancelled' }); // another microphone button took over
       }
     } finally {
       busy = false;
