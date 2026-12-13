@@ -67,7 +67,8 @@ onSpeechChange(() => {
 
 // The voice was asked to speak but nothing started: say so once, with the usual causes.
 let warned = false;
-onSpeechProblem(() => {
+onSpeechProblem((code) => {
+  if (code === 'mic-closing') return toast('One moment: the word plays when the microphone has closed.', 4);
   if (warned) return;
   warned = true;
   toast('No sound? Switch off silent mode, turn the volume up, and try again. You can also choose another voice under Settings.');

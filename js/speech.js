@@ -53,7 +53,11 @@ export function onSpeechLog(fn) {
 
 const problemListeners = new Set();
 
-/** Run `fn('no-sound')` when a word was sent to the voice but nothing seems to play. */
+/**
+ * Run `fn(code)` when the learner should be told something about the voice:
+ *   'no-sound'     a word was sent to the voice but nothing seems to play
+ *   'mic-closing'  the word will play in a moment, when the microphone has closed
+ */
 export function onSpeechProblem(fn) {
   problemListeners.add(fn);
   return () => problemListeners.delete(fn);
@@ -242,8 +246,12 @@ export function speak(text, { slow = false } = {}) {
     const mine = ++ticket;
     caller?.cancel();
     log('voice: waiting for the microphone to close');
-    Promise.race([session.ended, sleep(2500)]).then(() => {
-      if (mine === ticket) utter(text, { slow });
+    problemListeners.forEach((fn) => fn('mic-closing'));
+    // A session that has its answer closes soon; one that heard nothing does not.
+    Promise.race([session.ended, sleep(session.guesses.length ? GENTLE_VOICE_WAIT_MS : 2500)]).then(() => {
+      if (mine !== ticket) return;
+      if (live === session) log('voice: the microphone is still open, speaking anyway');
+      utter(text, { slow });
     });
     return true;
   }
@@ -446,9 +454,12 @@ function listenViaBrowser(timeout, onState) {
 const gentle = appleMobile && !host && !!Recognition;
 // A session that nobody closed is cut after this long, so the microphone
 // does not stay open.
-const GENTLE_CAP_MS = 20000;
+const GENTLE_CAP_MS = 30000;
 // How long a new recording waits for the last session to close by itself.
-const GENTLE_WAIT_MS = 6000;
+// Cutting it makes Safari deaf, so waiting is the better choice by far.
+const GENTLE_WAIT_MS = 15000;
+// How long a speaker button waits for it.
+const GENTLE_VOICE_WAIT_MS = 8000;
 
 let live = null; // the open session
 let caller = null; // the listen() call that is waiting for an answer
@@ -573,8 +584,11 @@ function listenGently(timeout, onState, prompt) {
     me.result = (texts, final) => {
       onState({ state: 'hearing', text: texts[0] });
       clearTimeout(settle);
-      if (final) finish(resolve, texts);
-      else settle = setTimeout(() => finish(resolve, texts), SETTLE_MS);
+      if (final) return finish(resolve, texts);
+      settle = setTimeout(() => {
+        log('mic: the guess is stable, taking it as the answer; Safari closes the session');
+        finish(resolve, texts);
+      }, SETTLE_MS);
     };
     me.ended = () => {
       if (s.guesses.length) finish(resolve, s.guesses);
@@ -605,9 +619,10 @@ function listenGently(timeout, onState, prompt) {
 
     const last = live;
     log('mic: waiting for the last session to close by itself');
+    onState({ state: 'closing' });
     Promise.race([last.ended, sleep(GENTLE_WAIT_MS)])
       .then(() => {
-        if (live !== last) return null;
+        if (live !== last || over) return null;
         cut(last, 'it did not close by itself');
         return Promise.race([last.ended, sleep(1000)]);
       })

@@ -35,23 +35,26 @@ const ERRORS = {
 /** What the microphone is doing right now, as a line for the learner. */
 export function listeningStatus({ state, text }, target) {
   if (state === 'cancelled') return null;
+  const word = h('strong', null, `“${display(target)}”`);
   const line =
     state === 'starting'
       ? 'Starting the microphone… If your browser asks, allow it.'
-      : state === 'prompt'
-        ? ['Listen first, then say ', h('strong', null, `“${display(target)}”`), '.']
-        : state === 'hearing' && text
-        ? ['I hear: ', h('strong', null, `“${text}”`)]
-        : state === 'hearing'
-          ? 'I can hear you…'
-          : ['Listening — say ', h('strong', null, `“${display(target)}”`), ' once.'];
+      : state === 'closing'
+        ? 'One moment: the last recording is still closing…'
+        : state === 'prompt'
+          ? ['Listen first, then say ', word, '.']
+          : state === 'hearing' && text
+            ? ['I hear: ', h('strong', null, `“${text}”`)]
+            : state === 'hearing'
+              ? 'I can hear you…'
+              : ['Listening — say ', word, ' once.'];
   return h('p', { class: `status ${state}`, role: 'status' }, h('span', { class: 'bars', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('span', null, line));
 }
 
 /**
  * A microphone button. One tap starts listening; it stops by itself when the
  * word has been heard, and a second tap stops it early.
- * `onState` receives { state: 'starting' | 'prompt' | 'listening' | 'hearing', text } while it runs.
+ * `onState` receives { state: 'starting' | 'closing' | 'prompt' | 'listening' | 'hearing', text } while it runs.
  * `onResult` receives the verdict from judge(), or { verdict: 'error', message }.
  */
 export function micButton({ target, rivals = [], onResult, onState = () => {}, large = false }) {
