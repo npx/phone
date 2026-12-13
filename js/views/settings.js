@@ -1,8 +1,9 @@
 // Settings: accent, first language, voice, and resetting progress.
 
 import { h, fill, icon, segmented } from '../ui.js';
-import { canListen, canSpeak, listenEngine, listenHelp, onSpeechChange, onSpeechLog, speak, speechLog, speechSummary, usesHostVoice, voicesForAccent } from '../speech.js';
+import { canListen, canSpeak, engineChoices, listenEngine, listenHelp, onSpeechChange, onSpeechLog, speak, speechLog, speechSummary, usesHostVoice, voicesForAccent } from '../speech.js';
 import { settings, saveSettings, resetProgress } from '../store.js';
+import { MODEL_SIZE } from '../recognizer.js';
 
 export function settingsView({ rerender, onLeave }) {
   // ---- voice picker (voices can arrive late, so it refreshes itself) ----
@@ -117,9 +118,22 @@ export function settingsView({ rerender, onLeave }) {
         { class: 'quiet' },
         listenEngine() === 'claude'
           ? 'In this view your speech is turned into text by Claude. '
-          : 'Your browser may send the recording to its speech service (for example Google or Apple) to recognise it. ',
+          : listenEngine() === 'device'
+            ? `Your speech is turned into text on this device; the recording is not sent anywhere. The first check downloads a speech model of about ${MODEL_SIZE}, which the browser then keeps. `
+            : 'Your browser may send the recording to its speech service (for example Google or Apple) to recognise it. ',
         'This app itself stores nothing but your progress, on this device.',
       ),
+      engineChoices().length > 1 &&
+        h(
+          'div',
+          { class: 'field' },
+          h('span', { class: 'field-label' }, 'Speech is recognised by'),
+          segmented('Speech recognition', [['browser', 'The browser'], ['device', 'This device']], listenEngine(), (engine) => {
+            saveSettings({ engine });
+            rerender();
+          }),
+          h('p', { class: 'quiet' }, `“This device” works without a speech service, after a download of about ${MODEL_SIZE}.`),
+        ),
       !canListen() && h('p', { class: 'note' }, listenHelp()),
     ),
 
