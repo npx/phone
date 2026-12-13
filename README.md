@@ -14,8 +14,9 @@ npm start          # http://localhost:5173
 npm test           # data check + unit tests
 ```
 
-There is no build step and no dependency: it is plain HTML, CSS and JavaScript
-modules. `npm start` only runs a small static server (`tools/serve.mjs`).
+There is no build step: it is plain HTML, CSS and JavaScript modules.
+`npm start` only runs a small static server (`tools/serve.mjs`). The one thing
+loaded from outside is the on-device speech model, where it is used (see below).
 
 **On a phone** the microphone needs HTTPS. Put the folder on any static host
 (GitHub Pages, Netlify, Cloudflare Pages, …) and open that address.
@@ -31,8 +32,23 @@ modules. `npm start` only runs a small static server (`tools/serve.mjs`).
 
 ## How the pronunciation check works
 
-The browser's speech recognition (`SpeechRecognition`, in Chrome, Edge and
-Safari) turns the learner's speech into text. `js/score.js` then decides:
+The learner's speech is turned into text by one of two engines:
+
+- **The browser** (`SpeechRecognition`): Chrome, Edge, and Safari on a Mac.
+  Nothing to download; the browser sends the audio to its speech service.
+- **This device**: the app records the word itself (`js/recorder.js`, which
+  also finds where the word starts and ends and drives the level ring on the
+  microphone button) and a small Whisper model in a web worker
+  (`js/asr-worker.js`) turns it into ranked guesses. Used on iPhone and iPad,
+  where `SpeechRecognition` goes deaf after the first word
+  ([WebKit bug 321436](https://bugs.webkit.org/show_bug.cgi?id=321436)), and
+  in browsers without it, such as Firefox. The first check downloads about
+  50 MB ([transformers.js](https://github.com/huggingface/transformers.js) from
+  jsDelivr, `whisper-tiny.en` from Hugging Face); the browser keeps it. The
+  recording stays on the device. Where both engines exist, Settings offers
+  the choice.
+
+`js/score.js` then decides:
 
 - the first guess is the target word → **perfect**
 - the target is among the guesses → **good**
@@ -48,9 +64,11 @@ Limits worth knowing:
   produces a different word, which is why the challenges use minimal pairs.
 - Recognisers are trained to guess the likely word, so they forgive some
   accent. A learner can pass with an imperfect sound.
-- Firefox has no speech recognition; there the app still teaches and plays the
-  words, and sounds are marked as learned by hand.
-- Chrome sends the audio to Google to recognise it; Safari sends it to Apple.
+- With the browser's engine, Chrome sends the audio to Google and Safari sends
+  it to Apple.
+- The on-device model is small. On 43 recordings of single words by native
+  speakers it accepted 40; expect it to mishear a clear word now and then
+  (*goal* as *go*, *pool* as *cool*).
 
 ### As a Claude artifact
 
@@ -74,7 +92,12 @@ can replace `listen()` later without changing the screens.
 index.html
 css/styles.css
 js/app.js               router
-js/speech.js            text to speech + speech recognition
+js/speech.js            text to speech, and the choice of speech-to-text engine
+js/recorder.js          records one word from the microphone
+js/recorder-worklet.js  hands the microphone's samples to the page
+js/audio.js             loudness, start and end of the word, resampling (pure, tested)
+js/recognizer.js        talks to the worker below
+js/asr-worker.js        the Whisper model, in a web worker
 js/score.js             verdicts and sound-by-sound feedback (pure, tested)
 js/practice.js          listen buttons, microphone button, feedback box
 js/store.js             settings and progress (localStorage)
