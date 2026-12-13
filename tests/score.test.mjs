@@ -8,6 +8,8 @@ test('normalize cleans recogniser output', () => {
   assert.equal(normalize('4'), 'four');
   assert.equal(normalize('the ghost'), 'ghost');
   assert.equal(normalize("They're"), 'theyre');
+  assert.equal(normalize('Fish fish fish.'), 'fish');
+  assert.equal(normalize('go all'), 'go all');
 });
 
 test('tokenize splits a transcription into phonemes', () => {
