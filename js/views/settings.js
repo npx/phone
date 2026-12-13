@@ -35,6 +35,24 @@ export function settingsView({ rerender, onLeave }) {
   showLog();
   onLeave(onSpeechLog(showLog));
   onLeave(onSpeechChange(showLog));
+  const copyLog = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn',
+      onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(logBox.textContent);
+          copyLog.textContent = 'Copied';
+        } catch {
+          // No clipboard access: select the text so it can be copied by hand.
+          getSelection().selectAllChildren(logBox);
+          copyLog.textContent = 'Selected — now copy it';
+        }
+      },
+    },
+    'Copy this log',
+  );
 
   // ---- reset, with a second tap to confirm ----
   let armed = false;
@@ -111,6 +129,7 @@ export function settingsView({ rerender, onLeave }) {
       h('h2', null, 'Troubleshooting'),
       h('p', { class: 'quiet' }, 'If you hear nothing, or the microphone does not react: try it once, then look here. This shows what the voice and the microphone did last.'),
       logBox,
+      h('div', { class: 'row' }, copyLog),
     ),
 
     h('section', { class: 'card' }, h('h2', null, 'Progress'), h('p', { class: 'quiet' }, 'Learned sounds and challenge scores are saved in this browser.'), reset),
