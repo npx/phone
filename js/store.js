@@ -19,8 +19,12 @@ function save(key, value) {
   }
 }
 
-/** accent: 'uk' | 'us'   l1: 'ja' | 'zh' | 'both'   voice: voiceURI or '' */
-export const settings = load(SETTINGS_KEY, { accent: 'uk', l1: 'both', voice: '', setupDone: false });
+/**
+ * accent: 'uk' | 'us'   l1: 'ja' | 'zh' | 'both'   voice: voiceURI or ''
+ * engine: 'auto' | 'browser' | 'device' (who turns speech into text, see speech.js)
+ * modelLoaded: the speech model has been downloaded to this device before
+ */
+export const settings = load(SETTINGS_KEY, { accent: 'uk', l1: 'both', voice: '', setupDone: false, engine: 'auto', modelLoaded: false });
 
 export function saveSettings(patch) {
   Object.assign(settings, patch);

@@ -5,6 +5,7 @@ import { h, icon, L1_NAMES } from './ui.js';
 import { to } from './routes.js';
 import { speak, listen, stopListening, canListen } from './speech.js';
 import { judge, explain } from './score.js';
+import { MODEL_SIZE } from './recognizer.js';
 import { ipaOf, display } from './data/lexicon.js';
 import { phonemeBySymbol } from './data/phonemes.js';
 import { settings } from './store.js';
@@ -22,7 +23,6 @@ export function listenButtons(word) {
 
 const ERRORS = {
   'no-speech': 'I did not hear anything. Tap the microphone, wait for “Listening”, then say the word once.',
-  deaf: 'I did not hear anything. If you did say the word: iPhones and iPads have a fault at the moment that can make the browser stop hearing after the first recording. Switch to another app and back, then try again.',
   'not-allowed': 'The microphone is blocked. Allow the microphone (and speech recognition, if asked) for this site, then try again.',
   'service-not-allowed': 'Speech recognition is switched off on this device. On an iPhone or iPad, turn on Dictation in Settings → General → Keyboard, then reload this page.',
   'audio-capture': 'No microphone was found on this device.',
@@ -30,31 +30,33 @@ const ERRORS = {
   'language-not-supported': 'This browser cannot recognise English speech.',
   dismissed: 'The microphone request was closed. Tap the microphone again and allow it.',
   unsupported: 'The microphone check is not available here.',
+  model: 'The speech check could not be loaded. Check your internet connection, then try again.',
 };
 
 /** What the microphone is doing right now, as a line for the learner. */
-export function listeningStatus({ state, text }, target) {
+export function listeningStatus({ state, text, progress }, target) {
   if (state === 'cancelled') return null;
   const word = h('strong', null, `“${display(target)}”`);
   const line =
     state === 'starting'
       ? 'Starting the microphone… If your browser asks, allow it.'
-      : state === 'closing'
-        ? 'One moment: the last recording is still closing…'
-        : state === 'prompt'
-          ? ['Listen first, then say ', word, '.']
-          : state === 'hearing' && text
-            ? ['I hear: ', h('strong', null, `“${text}”`)]
-            : state === 'hearing'
-              ? 'I can hear you…'
-              : ['Listening — say ', word, ' once.'];
+      : state === 'thinking'
+        ? progress == null
+          ? 'Checking what you said…'
+          : `Getting the speech check ready (downloaded once, about ${MODEL_SIZE}): ${Math.round(progress * 100)}%`
+        : state === 'hearing' && text
+          ? ['I hear: ', h('strong', null, `“${text}”`)]
+          : state === 'hearing'
+            ? 'I can hear you…'
+            : ['Listening — say ', word, ' once.'];
   return h('p', { class: `status ${state}`, role: 'status' }, h('span', { class: 'bars', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('span', null, line));
 }
 
 /**
  * A microphone button. One tap starts listening; it stops by itself when the
  * word has been heard, and a second tap stops it early.
- * `onState` receives { state: 'starting' | 'closing' | 'prompt' | 'listening' | 'hearing', text } while it runs.
+ * `onState` receives { state: 'starting' | 'listening' | 'hearing' | 'thinking', text, progress } while it runs.
+ * While it listens the button grows a ring with the loudness of the voice.
  * `onResult` receives the verdict from judge(), or { verdict: 'error', message }.
  */
 export function micButton({ target, rivals = [], onResult, onState = () => {}, large = false }) {
@@ -74,7 +76,7 @@ export function micButton({ target, rivals = [], onResult, onState = () => {}, l
     button.setAttribute('aria-label', 'Listening — tap to stop');
     onState({ state: 'starting' });
     try {
-      onResult(judge(target, await listen({ onState, prompt: display(target) }), rivals));
+      onResult(judge(target, await listen({ onState, onLevel: (level) => button.style.setProperty('--level', level.toFixed(2)) }), rivals));
     } catch (error) {
       if (error.code !== 'aborted') {
         onResult({ verdict: 'error', pass: false, message: ERRORS[error.code] ?? 'Speech recognition did not work this time. Please try again.' });
@@ -83,6 +85,7 @@ export function micButton({ target, rivals = [], onResult, onState = () => {}, l
       }
     } finally {
       busy = false;
+      button.style.removeProperty('--level');
       button.classList.remove('listening');
       button.setAttribute('aria-pressed', 'false');
       button.setAttribute('aria-label', label);

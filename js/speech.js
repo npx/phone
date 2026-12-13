@@ -2,22 +2,33 @@
 //   speak()  — text to speech
 //   listen() — speech to text
 //
-// In a normal browser tab it uses the Web Speech API (SpeechSynthesis and
-// SpeechRecognition). Published as a Claude artifact, the page runs in a
-// sandboxed frame where the browser's microphone API is blocked; there the
-// platform's own "dictation" and "tts" capabilities are used instead.
+// Words are read out with the browser's voices (SpeechSynthesis). For speech to
+// text there are two engines:
+//   'browser'  the browser's own SpeechRecognition (Chrome, Edge, Safari on a Mac)
+//   'device'   the app records the word itself and a small speech model in the
+//              page turns it into text (recorder.js, recognizer.js). Used on
+//              iPhone and iPad, where SpeechRecognition goes deaf after the first
+//              word (https://bugs.webkit.org/show_bug.cgi?id=321436), and in
+//              browsers without SpeechRecognition, such as Firefox.
+// Published as a Claude artifact, the page runs in a sandboxed frame where the
+// microphone is blocked; there the platform's own "dictation" and "tts"
+// capabilities are used instead.
 
-import { settings } from './store.js';
+import { settings, saveSettings } from './store.js';
+import { canRecord, startRecording } from './recorder.js';
+import { canRecognize, onRecognizerChange, recognizerState, setRecognizerLog, transcribe, warmUp } from './recognizer.js';
 
 const synth = globalThis.speechSynthesis ?? null;
 const Recognition = globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition ?? null;
+
+/** Shown in the troubleshooting log, to tell which version of the app is running. */
+export const VERSION = '2026-12-14 a';
 
 const userAgent = globalThis.navigator?.userAgent ?? '';
 // Safari, and every browser on iPhone and iPad (they all use Safari's engine).
 const appleWebKit = /AppleWebKit/.test(userAgent) && !/Chrome|Chromium|Edg\/|Android/.test(userAgent);
 // iPhone and iPad (an iPad calls itself a Mac, but it has a touch screen).
 const appleMobile = appleWebKit && (/iPhone|iPad|iPod/.test(userAgent) || (globalThis.navigator?.maxTouchPoints ?? 0) > 1);
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const host = typeof globalThis.claude?.use === 'function' ? globalThis.claude : null;
 let dictation = null; // host speech to text; arrives a moment after the page loads
@@ -53,11 +64,7 @@ export function onSpeechLog(fn) {
 
 const problemListeners = new Set();
 
-/**
- * Run `fn(code)` when the learner should be told something about the voice:
- *   'no-sound'     a word was sent to the voice but nothing seems to play
- *   'mic-closing'  the word will play in a moment, when the microphone has closed
- */
+/** Run `fn('no-sound')` when a word was sent to the voice but nothing seems to play. */
 export function onSpeechProblem(fn) {
   problemListeners.add(fn);
   return () => problemListeners.delete(fn);
@@ -66,17 +73,30 @@ export function onSpeechProblem(fn) {
 // ---- what is available ------------------------------------------------------------
 
 export const langOf = () => (settings.accent === 'us' ? 'en-US' : 'en-GB');
-export const canListen = () => (host ? !!dictation : !!Recognition);
+const canUseDevice = !host && canRecord() && canRecognize();
+// The browser's recogniser cannot be trusted on iPhone and iPad.
+const canUseBrowser = !host && !!Recognition && !appleMobile;
+
+/** Which engines this browser offers, for the choice under Settings. */
+export const engineChoices = () => [canUseBrowser && 'browser', canUseDevice && 'device'].filter(Boolean);
+
+function engine() {
+  if (settings.engine === 'device' && canUseDevice) return 'device';
+  if (settings.engine === 'browser' && canUseBrowser) return 'browser';
+  return canUseBrowser ? 'browser' : canUseDevice ? 'device' : null;
+}
+
+export const canListen = () => (host ? !!dictation : !!engine());
 export const canSpeak = () => !!synth || !!hostVoice;
 
 /** Why the microphone check is missing, in words for the learner. */
 export const listenHelp = () =>
   host
     ? 'The microphone check is not available in this view. Open this page in Chrome or Edge on a computer, or in the Claude desktop app.'
-    : 'This browser cannot check your pronunciation. Open the app in Chrome, Edge or Safari to use the microphone.';
+    : 'This browser cannot check your pronunciation. Open the app in a current version of Chrome, Edge, Safari or Firefox to use the microphone.';
 
-/** Who turns speech into text here: 'claude', 'browser' or null. */
-export const listenEngine = () => (host ? (dictation ? 'claude' : null) : Recognition ? 'browser' : null);
+/** Who turns speech into text here: 'claude', 'browser', 'device' or null. */
+export const listenEngine = () => (host ? (dictation ? 'claude' : null) : engine());
 
 // ---- voices -----------------------------------------------------------------
 
@@ -135,7 +155,6 @@ export const usesHostVoice = () => !!hostVoice && (synthFailed || !synth || voic
 
 let current = null; // keeps the utterance alive until it has finished
 let hasSpoken = false; // true once the browser has really started a word
-let ticket = 0; // goes up with every word, so a word that had to wait knows it is out of date
 const busy = () => !!synth && (synth.speaking || synth.pending);
 const flags = () => `speaking=${synth.speaking} pending=${synth.pending} paused=${synth.paused}`;
 
@@ -144,12 +163,6 @@ function speakViaHost(text, slow) {
   Promise.resolve()
     .then(() => hostVoice.speak(text, { rate: slow ? 0.7 : 1, language: 'en' }))
     .catch(() => {});
-}
-
-/** Wait until the voice has stopped (but never longer than `max` ms). */
-async function whenQuiet(max) {
-  const until = Date.now() + max;
-  while (busy() && Date.now() < until) await sleep(100);
 }
 
 /**
@@ -217,7 +230,6 @@ function utter(text, { slow = false, rate = slow ? 0.55 : 0.9, onDone = null, li
     }
   };
 
-  ticket++;
   current = utterance;
   // Safari drops a word that is spoken right after cancel(), so cancel only
   // when something is really playing, and then wait a moment. Until the first
@@ -239,28 +251,11 @@ export function speak(text, { slow = false } = {}) {
   }
   if (!synth) return false;
 
-  // On iPhone the voice makes an open microphone session go deaf, so the
-  // person at the microphone gives up and the voice waits for it to close.
-  if (gentle && live) {
-    const session = live;
-    const mine = ++ticket;
-    caller?.cancel();
-    log('voice: waiting for the microphone to close');
-    problemListeners.forEach((fn) => fn('mic-closing'));
-    // A session that has its answer closes soon; one that heard nothing does not.
-    Promise.race([session.ended, sleep(session.guesses.length ? GENTLE_VOICE_WAIT_MS : 2500)]).then(() => {
-      if (mine !== ticket) return;
-      if (live === session) log('voice: the microphone is still open, speaking anyway');
-      utter(text, { slow });
-    });
-    return true;
-  }
   utter(text, { slow });
   return true;
 }
 
 export function stopSpeaking() {
-  ticket++;
   if (busy()) synth.cancel();
   current = null;
   if (hostVoiceUsed) {
@@ -281,11 +276,13 @@ let session = null; // the running host dictation, if any
 
 /** Stop the microphone. `graceful` keeps whatever was heard so far. */
 export function stopListening({ graceful = false } = {}) {
-  if (gentle) {
-    // The session itself is left alone: see listenGently().
-    if (graceful) caller?.early();
-    else caller?.cancel();
-    return;
+  if (recording) {
+    if (graceful) {
+      recording.stop();
+    } else {
+      recording.cancel();
+      recording = null; // whoever was waiting for it sees that it is over
+    }
   }
   if (session) {
     session.aborted = !graceful;
@@ -307,20 +304,64 @@ export function stopListening({ graceful = false } = {}) {
  *   { state: 'listening' }             the microphone is open
  *   { state: 'hearing', text: 'fish' } speech is coming in; text is the guess so far
  *
- *   { state: 'prompt' }                the word is being read out first (iPhone and iPad)
+ *   { state: 'thinking', progress }    the recording is being turned into text;
+ *                                      progress is 0…1 while the speech model is
+ *                                      still being downloaded, otherwise null
+ * `onLevel` is told the loudness (0…1) many times a second, where it is known.
  *
  * Resolves with the recogniser's guesses, best first; rejects with an Error
  * whose `code` is 'no-speech', 'not-allowed', 'aborted', …
- * `prompt` is the word to read out before listening, where that is needed.
  * Must be called directly from a click handler.
  */
-export function listen({ timeout = 7000, onState = () => {}, prompt = '' } = {}) {
-  if (gentle) return listenGently(timeout, onState, prompt);
+export function listen({ timeout = 7000, onState = () => {}, onLevel = () => {} } = {}) {
   stopListening();
   if (busy()) log(`mic: the voice was still busy, cancelling it [${flags()}]`);
   stopSpeaking();
   if (host) return dictation ? listenViaHost(timeout, onState) : Promise.reject(fail('unsupported'));
-  return Recognition ? listenViaBrowser(timeout, onState) : Promise.reject(fail('unsupported'));
+  const use = engine();
+  if (use === 'device') return listenOnDevice(onState, onLevel);
+  return use === 'browser' ? listenViaBrowser(timeout, onState) : Promise.reject(fail('unsupported'));
+}
+
+// ---- speech to text on this device ---------------------------------------------------
+
+let recording = null; // the running recording, if any
+// A guess counts as "close" when the model finds it at least this likely,
+// compared with its best guess.
+const CLOSE = 0.15;
+
+setRecognizerLog(log);
+onRecognizerChange(({ state }) => {
+  // Remember that the model is on this device, so that it can be loaded
+  // before the first recording next time.
+  if (state === 'ready' && !settings.modelLoaded) saveSettings({ modelLoaded: true });
+});
+if (canUseDevice && engine() === 'device' && settings.modelLoaded) setTimeout(warmUp, 1500);
+
+async function listenOnDevice(onState, onLevel) {
+  warmUp(); // load the model while the learner speaks
+  const mine = startRecording({
+    log,
+    onLevel,
+    onOpen: () => onState({ state: 'listening' }),
+    onSpeech: () => onState({ state: 'hearing', text: '' }),
+  });
+  recording = mine;
+  let stopWatching = () => {};
+  try {
+    const { samples } = await mine.done;
+    const show = () => onState({ state: 'thinking', progress: recognizerState().progress });
+    show();
+    stopWatching = onRecognizerChange(show);
+    const guesses = await transcribe(samples);
+    if (recording !== mine) throw fail('aborted'); // another microphone button took over
+    if (!guesses.length) throw fail('no-speech');
+    // Like a browser's recogniser: the best guess, and the others that were close to it.
+    return guesses.filter((guess) => guess.p >= guesses[0].p * CLOSE).slice(0, 5).map((guess) => guess.text);
+  } finally {
+    stopWatching();
+    if (recording === mine) recording = null;
+  }
 }
 
 // How long the guess must stay unchanged before we take it as the answer.
@@ -440,206 +481,6 @@ function listenViaBrowser(timeout, onState) {
   });
 }
 
-// ---- speech to text on iPhone and iPad ---------------------------------------------
-//
-// Since iOS 27 Safari's recogniser hears the first session and is deaf in the
-// ones after it (https://bugs.webkit.org/show_bug.cgi?id=321436). People who
-// reported the bug found one way that keeps it working, and this is it:
-//   1. say something with the voice before every session, and start the
-//      session when the voice has finished;
-//   2. never end a session with stop() or abort(): let Safari close it.
-// So here the word is read out first, the answer is taken from the running
-// guess, and the session is left to close by itself afterwards.
-
-const gentle = appleMobile && !host && !!Recognition;
-// A session that nobody closed is cut after this long, so the microphone
-// does not stay open.
-const GENTLE_CAP_MS = 30000;
-// How long a new recording waits for the last session to close by itself.
-// Cutting it makes Safari deaf, so waiting is the better choice by far.
-const GENTLE_WAIT_MS = 15000;
-// How long a speaker button waits for it.
-const GENTLE_VOICE_WAIT_MS = 8000;
-
-let live = null; // the open session
-let caller = null; // the listen() call that is waiting for an answer
-
-function cut(s, why) {
-  if (s.cutting) return;
-  s.cutting = true;
-  log(`mic: cutting the session (${why}); Safari may not hear the next one`);
-  try {
-    s.rec.abort();
-  } catch {
-    // already closed
-  }
-}
-
-function openSession(client) {
-  const rec = new Recognition();
-  const at = Date.now();
-  let finish;
-  const s = { rec, client, guesses: [], error: null, opened: false, adopted: false, cutting: false, cap: null };
-  s.ended = new Promise((done) => (finish = done));
-
-  const opened = () => {
-    if (s.opened) return;
-    s.opened = true;
-    s.client?.opened();
-  };
-
-  rec.lang = langOf();
-  rec.continuous = false;
-  rec.interimResults = true;
-  rec.maxAlternatives = 5;
-  rec.onstart = () => {
-    log('mic: open');
-    opened();
-  };
-  for (const name of ['audiostart', 'soundstart', 'speechend', 'soundend', 'audioend', 'nomatch']) {
-    rec[`on${name}`] = () => log(`mic: ${name}`);
-  }
-  rec.onspeechstart = () => {
-    log('mic: speechstart');
-    s.client?.speech();
-  };
-  rec.onresult = (event) => {
-    opened();
-    const result = event.results[event.results.length - 1];
-    const texts = [];
-    for (let a = 0; a < result.length; a++) {
-      const text = result[a].transcript.trim();
-      if (text && !texts.includes(text)) texts.push(text);
-    }
-    if (!texts.length) return;
-    s.guesses = texts;
-    log(`mic: heard "${texts.join('" / "')}"${result.isFinal ? ' (final)' : ''}`);
-    s.client?.result(texts, result.isFinal);
-  };
-  rec.onerror = (event) => {
-    s.error = event.error;
-    log(`mic: error "${event.error}"${event.message ? ` (${event.message})` : ''}`);
-  };
-  rec.onend = () => {
-    clearTimeout(s.cap);
-    if (live === s) live = null;
-    const seconds = ((Date.now() - at) / 1000).toFixed(1);
-    log(`mic: closed ${s.cutting ? 'after being cut' : 'by itself'} after ${seconds} s, ${s.guesses.length ? 'with a result' : 'nothing heard'}`);
-    s.client?.ended();
-    finish();
-  };
-
-  live = s;
-  s.cap = setTimeout(() => cut(s, 'open for too long'), GENTLE_CAP_MS);
-  try {
-    log(`mic: starting (${rec.lang})`);
-    rec.start();
-  } catch (problem) {
-    clearTimeout(s.cap);
-    live = null;
-    log(`mic: could not start (${problem?.name ?? 'error'})`);
-    finish();
-    queueMicrotask(() => client.failed('start-failed'));
-  }
-  return s;
-}
-
-function listenGently(timeout, onState, prompt) {
-  caller?.cancel(); // another microphone button was waiting
-
-  return new Promise((resolve, reject) => {
-    let over = false;
-    let limit = null;
-    let settle = null;
-    let s = null;
-    const me = {};
-
-    const finish = (settleWith, value) => {
-      if (over) return;
-      over = true;
-      clearTimeout(limit);
-      clearTimeout(settle);
-      if (caller === me) caller = null;
-      if (s?.client === me) s.client = null;
-      settleWith(value);
-    };
-
-    me.cancel = () => finish(reject, fail('aborted'));
-    me.early = () => (s?.guesses.length ? finish(resolve, s.guesses) : finish(reject, fail('aborted')));
-    me.failed = (code) => finish(reject, fail(code));
-    me.opened = () => {
-      clearTimeout(limit);
-      limit = setTimeout(() => {
-        if (s.guesses.length) return finish(resolve, s.guesses);
-        log('mic: time is up, nothing heard');
-        // It was given a second chance and stayed silent: start afresh next time.
-        if (s.adopted) cut(s, 'it heard nothing twice');
-        finish(reject, fail('deaf'));
-      }, timeout);
-      onState({ state: 'listening' });
-    };
-    me.speech = () => {
-      if (!s.guesses.length) onState({ state: 'hearing', text: '' });
-    };
-    me.result = (texts, final) => {
-      onState({ state: 'hearing', text: texts[0] });
-      clearTimeout(settle);
-      if (final) return finish(resolve, texts);
-      settle = setTimeout(() => {
-        log('mic: the guess is stable, taking it as the answer; Safari closes the session');
-        finish(resolve, texts);
-      }, SETTLE_MS);
-    };
-    me.ended = () => {
-      if (s.guesses.length) finish(resolve, s.guesses);
-      else finish(reject, fail(s.error && s.error !== 'aborted' ? s.error : s.opened ? 'deaf' : 'no-speech'));
-    };
-    caller = me;
-
-    const begin = () => {
-      if (!over) s = openSession(me);
-    };
-    const promptThenBegin = () => {
-      if (over) return;
-      if (!prompt || !synth) return begin();
-      onState({ state: 'prompt' });
-      utter(prompt, { rate: 0.8, limit: 4000, onDone: () => whenQuiet(3000).then(begin) });
-    };
-
-    if (!live) return promptThenBegin();
-
-    if (live.opened && !live.guesses.length && !live.adopted && !live.cutting) {
-      // Still open and it has heard nothing yet: carry on listening with it.
-      s = live;
-      s.adopted = true;
-      s.client = me;
-      log('mic: still open, listening on');
-      return me.opened();
-    }
-
-    const last = live;
-    log('mic: waiting for the last session to close by itself');
-    onState({ state: 'closing' });
-    Promise.race([last.ended, sleep(GENTLE_WAIT_MS)])
-      .then(() => {
-        if (live !== last || over) return null;
-        cut(last, 'it did not close by itself');
-        return Promise.race([last.ended, sleep(1000)]);
-      })
-      .then(promptThenBegin);
-  });
-}
-
-// Leaving the page for another app closes the microphone (and, as it happens,
-// also makes Safari hear again).
-if (gentle && globalThis.document) {
-  globalThis.document.addEventListener('visibilitychange', () => {
-    if (!globalThis.document.hidden) return;
-    caller?.cancel();
-    if (live) cut(live, 'the page went to the background');
-  });
-}
-
 // The host's dictation is made for continuous speech and returns one text, not
 // several guesses. We stop it after the first settled phrase.
 function listenViaHost(timeout, onState) {
@@ -736,8 +577,9 @@ export const speechSummary = () =>
   [
     `speech output: ${synth ? `${voices.length} voices, ${voicesForAccent().length} for ${langOf()}` : 'none'}`,
     `speech recognition: ${listenEngine() ?? 'none'}`,
+    `version ${VERSION}`,
     appleWebKit ? 'Safari engine' : '',
-    gentle ? 'iPhone microphone mode' : '',
+    listenEngine() === 'device' ? 'recognition on this device' : '',
     `${(userAgent.match(/\(([^)]+)\)/) ?? [])[1] ?? 'unknown device'}${(userAgent.match(/ (Version|Chrome|Firefox|CriOS|FxiOS|EdgiOS)\/[\d.]+/) ?? [''])[0]}`,
   ]
     .filter(Boolean)
