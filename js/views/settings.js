@@ -1,0 +1,101 @@
+// Settings: accent, first language, voice, and resetting progress.
+
+import { h, fill, icon, segmented } from '../ui.js';
+import { canListen, canSpeak, listenEngine, listenHelp, onSpeechChange, speak, usesHostVoice, voicesForAccent } from '../speech.js';
+import { settings, saveSettings, resetProgress } from '../store.js';
+
+export function settingsView({ rerender, onLeave }) {
+  // ---- voice picker (voices can arrive late, so it refreshes itself) ----
+  const voiceField = h('div', { class: 'field' });
+  const showVoices = () => {
+    const voices = voicesForAccent();
+    const select = h(
+      'select',
+      { id: 'voice', onchange: (event) => saveSettings({ voice: event.target.value }) },
+      h('option', { value: '' }, 'Automatic'),
+      voices.map((v) => h('option', { value: v.voiceURI, selected: v.voiceURI === settings.voice }, `${v.name} (${v.lang.replace('_', '-')})`)),
+    );
+    fill(voiceField,
+      h('label', { class: 'field-label', for: 'voice' }, 'Voice'),
+      voices.length
+        ? h('div', { class: 'row' }, select, h('button', { type: 'button', class: 'btn', onclick: () => speak('She sells three thin shells.') }, icon('speaker'), 'Test'))
+        : usesHostVoice()
+          ? h('div', { class: 'row' }, h('p', { class: 'quiet' }, 'Words are read by a Claude voice in this view.'), h('button', { type: 'button', class: 'btn', onclick: () => speak('She sells three thin shells.') }, icon('speaker'), 'Test'))
+          : h('p', { class: 'note' }, canSpeak() ? 'No English voice was found on this device. Install an English voice in your system settings.' : 'This browser has no speech output.'),
+    );
+  };
+  showVoices();
+  onLeave(onSpeechChange(showVoices));
+
+  // ---- reset, with a second tap to confirm ----
+  let armed = false;
+  const reset = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn danger',
+      onclick: () => {
+        if (!armed) {
+          armed = true;
+          reset.textContent = 'Tap again to delete all progress';
+          return;
+        }
+        resetProgress();
+        rerender();
+      },
+    },
+    'Reset progress',
+  );
+
+  return h(
+    'div',
+    { class: 'view settings' },
+    h('header', { class: 'page-head' }, h('h1', null, 'Settings')),
+
+    h(
+      'section',
+      { class: 'card' },
+      h(
+        'div',
+        { class: 'field' },
+        h('span', { class: 'field-label' }, 'Accent'),
+        segmented('Accent', [['uk', 'British'], ['us', 'American']], settings.accent, (accent) => {
+          saveSettings({ accent, voice: '' });
+          showVoices();
+        }),
+        h('p', { class: 'quiet' }, 'Changes the voice, the speech recognition and the phonetic spelling. The 44-sound chart follows British English; American English merges a few of them.'),
+      ),
+      h(
+        'div',
+        { class: 'field' },
+        h('span', { class: 'field-label' }, 'My first language'),
+        segmented('First language', [['ja', '日本語'], ['zh', '中文'], ['both', 'Other']], settings.l1, (l1) => saveSettings({ l1 })),
+        h('p', { class: 'quiet' }, 'Chooses which tips you see and which challenges come first.'),
+      ),
+      voiceField,
+    ),
+
+    h(
+      'section',
+      { class: 'card' },
+      h('h2', null, 'How the pronunciation check works'),
+      h(
+        'p',
+        null,
+        'When you tap the microphone, your speech is turned into text. If it hears the word you were asked to say, the sound was clear. If it hears a different word, the app compares the two words sound by sound and tells you what to change.',
+      ),
+      h('p', null, 'It is a helpful mirror, not a teacher: background noise or a quiet voice can cause wrong results. Speak clearly, close to the microphone, in a quiet place.'),
+      h(
+        'p',
+        { class: 'quiet' },
+        listenEngine() === 'claude'
+          ? 'In this view your speech is turned into text by Claude. '
+          : 'Your browser may send the recording to its speech service (for example Google or Apple) to recognise it. ',
+        'This app itself stores nothing but your progress, on this device.',
+      ),
+      !canListen() && h('p', { class: 'note' }, listenHelp()),
+    ),
+
+    h('section', { class: 'card' }, h('h2', null, 'Progress'), h('p', { class: 'quiet' }, 'Learned sounds and challenge scores are saved in this browser.'), reset),
+  );
+}
