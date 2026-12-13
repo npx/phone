@@ -22,6 +22,7 @@ export function listenButtons(word) {
 
 const ERRORS = {
   'no-speech': 'I did not hear anything. Tap the microphone, wait for “Listening”, then say the word once.',
+  deaf: 'I did not hear anything. If you did say the word: iPhones and iPads have a fault at the moment that can make the browser stop hearing after the first recording. Switch to another app and back, then try again.',
   'not-allowed': 'The microphone is blocked. Allow the microphone (and speech recognition, if asked) for this site, then try again.',
   'service-not-allowed': 'Speech recognition is switched off on this device. On an iPhone or iPad, turn on Dictation in Settings → General → Keyboard, then reload this page.',
   'audio-capture': 'No microphone was found on this device.',
@@ -37,7 +38,9 @@ export function listeningStatus({ state, text }, target) {
   const line =
     state === 'starting'
       ? 'Starting the microphone… If your browser asks, allow it.'
-      : state === 'hearing' && text
+      : state === 'prompt'
+        ? ['Listen first, then say ', h('strong', null, `“${display(target)}”`), '.']
+        : state === 'hearing' && text
         ? ['I hear: ', h('strong', null, `“${text}”`)]
         : state === 'hearing'
           ? 'I can hear you…'
@@ -48,7 +51,7 @@ export function listeningStatus({ state, text }, target) {
 /**
  * A microphone button. One tap starts listening; it stops by itself when the
  * word has been heard, and a second tap stops it early.
- * `onState` receives { state: 'starting' | 'listening' | 'hearing', text } while it runs.
+ * `onState` receives { state: 'starting' | 'prompt' | 'listening' | 'hearing', text } while it runs.
  * `onResult` receives the verdict from judge(), or { verdict: 'error', message }.
  */
 export function micButton({ target, rivals = [], onResult, onState = () => {}, large = false }) {
@@ -68,7 +71,7 @@ export function micButton({ target, rivals = [], onResult, onState = () => {}, l
     button.setAttribute('aria-label', 'Listening — tap to stop');
     onState({ state: 'starting' });
     try {
-      onResult(judge(target, await listen({ onState }), rivals));
+      onResult(judge(target, await listen({ onState, prompt: display(target) }), rivals));
     } catch (error) {
       if (error.code !== 'aborted') {
         onResult({ verdict: 'error', pass: false, message: ERRORS[error.code] ?? 'Speech recognition did not work this time. Please try again.' });
