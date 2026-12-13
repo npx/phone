@@ -213,6 +213,32 @@ test('a second tap takes the guess so far, and another button takes over', async
   latest().close();
 });
 
+test('a recording that gives up while waiting does not cut the last session', async () => {
+  const waiting = record('thin');
+  await advance(800);
+  latest().hear('thin');
+  await advance(1200);
+  assert.deepEqual(waiting.result, ['thin']);
+
+  const impatient = record('thick');
+  assert.deepEqual(impatient.states, ['closing']);
+  await advance(1000);
+  stopListening();
+  await advance(16000);
+  assert.equal(impatient.error, 'aborted');
+  assert.equal(latest().aborts, 0, 'nobody cut the open session');
+
+  const patient = record('thick');
+  await advance(10000);
+  assert.equal(latest().aborts, 0, 'ten seconds of waiting is fine');
+  latest().close();
+  await advance(800);
+  latest().hear('thick', true);
+  await advance(50);
+  assert.deepEqual(patient.result, ['thick']);
+  latest().close();
+});
+
 test('going to another app closes the microphone', async () => {
   const ninth = record('win');
   await advance(800);
