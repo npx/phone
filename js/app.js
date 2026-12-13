@@ -1,8 +1,8 @@
 // Entry point: a tiny hash router. Each view is a function returning a DOM node.
 
-import { h, icon } from './ui.js';
+import { h, icon, toast } from './ui.js';
 import { to } from './routes.js';
-import { canListen, onSpeechChange, stopListening, stopSpeaking } from './speech.js';
+import { canListen, onSpeechChange, onSpeechProblem, stopListening, stopSpeaking } from './speech.js';
 import { chartView } from './views/chart.js';
 import { lessonView } from './views/lesson.js';
 import { challengesView, challengeView } from './views/challenges.js';
@@ -63,4 +63,12 @@ onSpeechChange(() => {
   if (canListen() === listening) return;
   listening = canListen();
   render();
+});
+
+// The voice was asked to speak but nothing started: say so once, with the usual causes.
+let warned = false;
+onSpeechProblem(() => {
+  if (warned) return;
+  warned = true;
+  toast('No sound? Switch off silent mode, turn the volume up, and try again. You can also choose another voice under Settings.');
 });

@@ -5,7 +5,7 @@ import { LEX, formsOf, ipaOf, keyOf } from './data/lexicon.js';
 
 const NUMBERS = { 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five', 8: 'eight', 9: 'nine', 10: 'ten' };
 
-/** "The Goal's!" -> "goals", "4" -> "four" */
+/** "The Goal's!" -> "goals", "4" -> "four", "Fish fish" -> "fish" */
 export function normalize(text) {
   const t = String(text)
     .toLowerCase()
@@ -16,7 +16,10 @@ export function normalize(text) {
     .trim()
     .replace(/\s+/g, ' ')
     .replace(/^(a|an|the|uh|um) (?=\S)/, '');
-  return NUMBERS[t] ?? t;
+  // A learner who repeats the word ("fish fish fish") still said that one word.
+  const words = t.split(' ');
+  const one = words.every((word) => word === words[0]) ? words[0] : t;
+  return NUMBERS[one] ?? one;
 }
 
 const VOWELS = ['iː', 'ɪ', 'ʊ', 'uː', 'e', 'ə', 'ɜː', 'ɔː', 'æ', 'ʌ', 'ɑː', 'ɒ', 'ɪə', 'eɪ', 'ʊə', 'ɔɪ', 'əʊ', 'oʊ', 'eə', 'aɪ', 'aʊ', 'i', 'u'];

@@ -21,9 +21,9 @@ export function listenButtons(word) {
 }
 
 const ERRORS = {
-  'no-speech': 'I did not hear anything. Tap the microphone and say the word.',
-  'not-allowed': 'The microphone is blocked. Allow microphone access for this site in your browser, then try again.',
-  'service-not-allowed': 'Speech recognition is switched off in this browser. Check its privacy settings.',
+  'no-speech': 'I did not hear anything. Tap the microphone, wait for “Listening”, then say the word once.',
+  'not-allowed': 'The microphone is blocked. Allow the microphone (and speech recognition, if asked) for this site, then try again.',
+  'service-not-allowed': 'Speech recognition is switched off on this device. On an iPhone or iPad, turn on Dictation in Settings → General → Keyboard, then reload this page.',
   'audio-capture': 'No microphone was found on this device.',
   network: 'Speech recognition needs an internet connection. Check your connection and try again.',
   'language-not-supported': 'This browser cannot recognise English speech.',
@@ -31,11 +31,26 @@ const ERRORS = {
   unsupported: 'The microphone check is not available here.',
 };
 
+/** What the microphone is doing right now, as a line for the learner. */
+export function listeningStatus({ state, text }, target) {
+  const line =
+    state === 'starting'
+      ? 'Starting the microphone… If your browser asks, allow it.'
+      : state === 'hearing' && text
+        ? ['I hear: ', h('strong', null, `“${text}”`)]
+        : state === 'hearing'
+          ? 'I can hear you…'
+          : ['Listening — say ', h('strong', null, `“${display(target)}”`), ' once.'];
+  return h('p', { class: `status ${state}`, role: 'status' }, h('span', { class: 'bars', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('span', null, line));
+}
+
 /**
- * A microphone button. One tap starts listening; a second tap stops early.
+ * A microphone button. One tap starts listening; it stops by itself when the
+ * word has been heard, and a second tap stops it early.
+ * `onState` receives { state: 'starting' | 'listening' | 'hearing', text } while it runs.
  * `onResult` receives the verdict from judge(), or { verdict: 'error', message }.
  */
-export function micButton({ target, rivals = [], onResult, large = false }) {
+export function micButton({ target, rivals = [], onResult, onState = () => {}, large = false }) {
   const label = `Say "${display(target)}"`;
   const button = h(
     'button',
@@ -50,8 +65,9 @@ export function micButton({ target, rivals = [], onResult, large = false }) {
     button.classList.add('listening');
     button.setAttribute('aria-pressed', 'true');
     button.setAttribute('aria-label', 'Listening — tap to stop');
+    onState({ state: 'starting' });
     try {
-      onResult(judge(target, await listen(), rivals));
+      onResult(judge(target, await listen({ onState }), rivals));
     } catch (error) {
       if (error.code !== 'aborted') {
         onResult({ verdict: 'error', pass: false, message: ERRORS[error.code] ?? 'Speech recognition did not work this time. Please try again.' });

@@ -93,6 +93,14 @@ export function meter(done, total, label) {
   return bar;
 }
 
+/** A short message at the bottom of the screen that goes away by itself. */
+export function toast(message, seconds = 8) {
+  document.querySelector('.toast')?.remove();
+  const box = h('div', { class: 'toast', role: 'status' }, message);
+  document.body.append(box);
+  setTimeout(() => box.remove(), seconds * 1000);
+}
+
 export const L1_NAMES = { ja: 'Japanese speakers', zh: 'Chinese speakers' };
 export const L1_BADGES = { ja: '日本語', zh: '中文' };
 
