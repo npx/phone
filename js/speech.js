@@ -19,13 +19,14 @@
 
 import { settings, saveSettings } from './store.js';
 import { canRecord, startRecording } from './recorder.js';
+import { offlineSummary, setOfflineLog } from './offline.js';
 import { canRecognize, onRecognizerChange, recognizerState, setRecognizerLog, transcribe, warmUp } from './recognizer.js';
 
 const synth = globalThis.speechSynthesis ?? null;
 const Recognition = globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition ?? null;
 
 /** Shown in the troubleshooting log, to tell which version of the app is running. */
-export const VERSION = '2026-12-14 c';
+export const VERSION = '2026-12-14 d'; // also in sw.js
 
 const userAgent = globalThis.navigator?.userAgent ?? '';
 // Safari, and every browser on iPhone and iPad (they all use Safari's engine).
@@ -378,6 +379,7 @@ let recording = null; // the running recording, if any
 const CLOSE = 0.15;
 
 setRecognizerLog(log);
+setOfflineLog(log);
 onRecognizerChange(({ state }) => {
   // Remember that the model is on this device, so that it can be loaded
   // before the first recording next time.
@@ -626,6 +628,7 @@ export const speechSummary = () =>
     `words: ${player ? 'recordings' : 'the voice above'}`,
     `speech recognition: ${listenEngine() ?? 'none'}`,
     `version ${VERSION}`,
+    offlineSummary(),
     appleWebKit ? 'Safari engine' : '',
     listenEngine() === 'device' ? 'recognition on this device' : '',
     `${(userAgent.match(/\(([^)]+)\)/) ?? [])[1] ?? 'unknown device'}${(userAgent.match(/ (Version|Chrome|Firefox|CriOS|FxiOS|EdgiOS)\/[\d.]+/) ?? [''])[0]}`,

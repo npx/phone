@@ -2,6 +2,7 @@
 
 import { h, icon, toast } from './ui.js';
 import { to } from './routes.js';
+import { startOffline, updateReady } from './offline.js';
 import { canListen, onSpeechChange, onSpeechProblem, stopListening, stopSpeaking } from './speech.js';
 import { chartView } from './views/chart.js';
 import { lessonView } from './views/lesson.js';
@@ -53,8 +54,14 @@ function render() {
   lastName = name;
 }
 
-window.addEventListener('hashchange', render);
+window.addEventListener('hashchange', () => {
+  // A newer version has been stored meanwhile: going to another screen is a
+  // good moment to switch to it.
+  if (updateReady()) location.reload();
+  else render();
+});
 render();
+startOffline();
 
 // The microphone can become available a moment after the page has loaded
 // (or go away if the viewer refuses it): show or hide the mic buttons then.
