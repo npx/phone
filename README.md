@@ -21,6 +21,31 @@ loaded from outside is the on-device speech model, where it is used (see below).
 **On a phone** the microphone needs HTTPS. Put the folder on any static host
 (GitHub Pages, Netlify, Cloudflare Pages, …) and open that address.
 
+## Install it, use it offline
+
+The app is a progressive web app. On an iPhone or iPad: Share → *Add to Home
+Screen*. In Chrome or Edge: *Install app* in the menu or the address bar.
+
+A service worker (`sw.js`) keeps a copy on the device:
+
+- **The app itself** is stored on the first visit, as one set of files per
+  version. It then opens without a connection.
+- **The recorded words** (3.7 MB) are fetched in the background a few seconds
+  after the app has started, the chosen accent first.
+- **The speech library** is stored the first time the on-device model is used;
+  the model itself is kept by the library. On an iPhone the pronunciation check
+  therefore works offline after it has been used once online. The browser's
+  own recogniser (Chrome, Edge) needs a connection.
+
+**On every deploy, change `VERSION` in `sw.js` and in `js/speech.js`**
+(`npm test` compares them). Without that, phones keep showing the old files.
+With it, the new version is stored in the background and shown the next time
+the user opens a screen. A new file of the app also goes into `FILES` in
+`sw.js`; `npm test` reports one that is missing.
+
+On `localhost` the service worker is off, so that an edited file shows up at
+once. Open `http://localhost:5173/?offline` to try it there.
+
 ## What is in it
 
 | Screen | What it does |
@@ -103,8 +128,12 @@ can replace `listen()` later without changing the screens.
 
 ```
 index.html
+manifest.webmanifest    name, colours and icons for the installed app
+sw.js                   service worker: the copy of the app kept on the device
+icons/                  app icons, drawn by tools/make-icons.mjs
 css/styles.css
 js/app.js               router
+js/offline.js           starts the service worker, stores the recorded words
 js/speech.js            plays the recorded words, text to speech, and the choice of speech-to-text engine
 js/recorder.js          records one word from the microphone
 js/recorder-worklet.js  hands the microphone's samples to the page
@@ -121,6 +150,7 @@ js/data/lexicon.js      every word: British IPA, American IPA, homophones
 audio/uk, audio/us      one recording per word and accent
 tools/check-data.mjs    checks that the data is consistent
 tools/make-clips.mjs    generates the recordings (needs extra libraries, see the file)
+tools/make-icons.mjs    draws the app icons
 ```
 
 ## Adding content
