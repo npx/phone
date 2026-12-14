@@ -26,7 +26,7 @@ const synth = globalThis.speechSynthesis ?? null;
 const Recognition = globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition ?? null;
 
 /** Shown in the troubleshooting log, to tell which version of the app is running. */
-export const VERSION = '2026-12-14 d'; // also in sw.js
+export const VERSION = '2026-12-14 e'; // also in sw.js
 
 const userAgent = globalThis.navigator?.userAgent ?? '';
 // Safari, and every browser on iPhone and iPad (they all use Safari's engine).

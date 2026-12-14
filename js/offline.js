@@ -56,8 +56,9 @@ async function storeWords(accent) {
     while (missing.length && !failed) {
       const address = missing.shift();
       try {
-        const response = await fetch(address);
-        if (response.status !== 200) continue; // no such recording: the browser's voice reads it
+        // "reload": ask the server, not the browser's own copy (see sw.js).
+        const response = await fetch(address, { cache: 'reload' });
+        if (response.status !== 200) continue; // not there: the browser's voice reads this word
         await cache.put(address, response);
         stored++;
       } catch {
@@ -66,7 +67,7 @@ async function storeWords(accent) {
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, one));
-  log(failed ? `offline: stopped at ${stored} recordings, the rest follows next time` : `offline: all ${stored} recordings stored`);
+  log(stored === all.length ? `offline: all ${stored} recordings stored` : `offline: ${stored} of ${all.length} recordings stored, the rest follows next time`);
 }
 
 /** Call once when the page starts. */
