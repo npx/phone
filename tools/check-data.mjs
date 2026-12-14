@@ -1,5 +1,6 @@
 // Checks the lesson data for mistakes:  node tools/check-data.mjs
 
+import { existsSync } from 'node:fs';
 import { LEX, has, ipaOf } from '../js/data/lexicon.js';
 import { PHONEMES, parseWord } from '../js/data/phonemes.js';
 import { CONTRASTS } from '../js/data/contrasts.js';
@@ -59,6 +60,10 @@ for (const set of CONTRASTS) {
     }
   }
 }
+
+// Every word should have a recording; without one the browser's voice reads it.
+const silent = Object.keys(LEX).flatMap((word) => ['uk', 'us'].filter((accent) => !existsSync(new URL(`../audio/${accent}/${word}.mp3`, import.meta.url))).map((accent) => `${accent}/${word}`));
+if (silent.length) console.warn(`note: ${silent.length} recordings are missing (tools/make-clips.mjs makes them): ${silent.slice(0, 12).join(', ')}${silent.length > 12 ? ', …' : ''}`);
 
 if (problems.length) {
   console.error(problems.map((p) => `✗ ${p}`).join('\n'));
