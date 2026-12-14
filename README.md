@@ -27,8 +27,21 @@ loaded from outside is the on-device speech model, where it is used (see below).
 | --- | --- |
 | **Sounds** | The chart of 44 phonemes with progress. |
 | **Lesson** | One sound: how to make it, tips for Japanese / Chinese speakers, four practice words with listen, slow and microphone buttons. Three correct words mark the sound as learned. |
-| **Challenges** | 25 sets of similar words. *Listen*: hear a word, choose which one it was. *Speak*: say the highlighted word and see which word the app heard. |
-| **Settings** | British or American accent, first language, voice. |
+| **Challenges** | 26 sets of similar words. *Listen*: hear a word, choose which one it was. *Speak*: say the highlighted word and see which word the app heard. |
+| **Settings** | British or American accent, first language, backup voice. |
+
+## How the words are spoken
+
+Every word has a short recording per accent in `audio/uk` and `audio/us`.
+They are generated with [Kokoro](https://github.com/hexgrad/kokoro), an open
+text-to-speech model (voices *George* and *Bella*), from the phonetic spelling
+in the lexicon, by `tools/make-clips.mjs`. Kokoro garbles a word that it has to
+say alone, so the script lets it say "The word is: tile." and cuts the word out
+at the pause; a speech recogniser then listens to every clip. The *slow* button
+plays the same clip at 65 % speed.
+
+If a recording cannot be played, the browser's own voice reads the word. On a
+phone that voice is poor at single words, which is why the recordings exist.
 
 ## How the pronunciation check works
 
@@ -92,7 +105,7 @@ can replace `listen()` later without changing the screens.
 index.html
 css/styles.css
 js/app.js               router
-js/speech.js            text to speech, and the choice of speech-to-text engine
+js/speech.js            plays the recorded words, text to speech, and the choice of speech-to-text engine
 js/recorder.js          records one word from the microphone
 js/recorder-worklet.js  hands the microphone's samples to the page
 js/audio.js             loudness, start and end of the word, resampling (pure, tested)
@@ -105,7 +118,9 @@ js/views/               chart, lesson, challenges, settings
 js/data/phonemes.js     the 44 sounds, tips and practice words
 js/data/contrasts.js    the challenges
 js/data/lexicon.js      every word: British IPA, American IPA, homophones
+audio/uk, audio/us      one recording per word and accent
 tools/check-data.mjs    checks that the data is consistent
+tools/make-clips.mjs    generates the recordings (needs extra libraries, see the file)
 ```
 
 ## Adding content
@@ -113,8 +128,10 @@ tools/check-data.mjs    checks that the data is consistent
 1. Add the words to `js/data/lexicon.js` (British IPA, American IPA if it
    differs, and any homophones a recogniser might return).
 2. Use them in a lesson (`phonemes.js`) or a challenge (`contrasts.js`).
-3. Run `npm test`. It reports unknown words, unknown IPA symbols and lesson
-   words that do not contain their sound.
+3. Run `npm test`. It reports unknown words, unknown IPA symbols, lesson
+   words that do not contain their sound, and words without a recording.
+4. Make the recordings for the new words with `tools/make-clips.mjs`. Until
+   then the browser's voice reads them.
 
 Avoid words with two pronunciations (*read*, *live*, *lead*, *bow*): the
-computer voice cannot know which one is meant.
+backup voice cannot know which one is meant.
