@@ -17,12 +17,13 @@ export function settingsView({ rerender, onLeave }) {
       voices.map((v) => h('option', { value: v.voiceURI, selected: v.voiceURI === settings.voice }, `${v.name} (${v.lang.replace('_', '-')})`)),
     );
     fill(voiceField,
-      h('label', { class: 'field-label', for: 'voice' }, 'Voice'),
+      h('label', { class: 'field-label', for: 'voice' }, 'Backup voice'),
       voices.length
         ? h('div', { class: 'row' }, select, h('button', { type: 'button', class: 'btn', onclick: () => speak('She sells three thin shells.') }, icon('speaker'), 'Test'))
         : usesHostVoice()
           ? h('div', { class: 'row' }, h('p', { class: 'quiet' }, 'Words are read by a Claude voice in this view.'), h('button', { type: 'button', class: 'btn', onclick: () => speak('She sells three thin shells.') }, icon('speaker'), 'Test'))
           : h('p', { class: 'note' }, canSpeak() ? 'No English voice was found on this device. Install an English voice in your system settings.' : 'This browser has no speech output.'),
+      h('p', { class: 'quiet' }, 'The words are spoken by a generated voice: George for British, Bella for American. The voice of this device is only used when a word cannot be loaded.'),
     );
   };
   showVoices();
