@@ -43,6 +43,10 @@ With it, the new version is stored in the background and shown the next time
 the user opens a screen. A new file of the app also goes into `FILES` in
 `sw.js`; `npm test` reports one that is missing.
 
+Put `sw.js` on the server last, when the other files are already there: a
+phone that sees the new `sw.js` fetches all files at once and keeps what it
+got until the next version.
+
 On `localhost` the service worker is off, so that an edited file shows up at
 once. Open `http://localhost:5173/?offline` to try it there.
 

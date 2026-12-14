@@ -13,7 +13,7 @@
 // them). The browser then stores the new files and uses them from the next
 // time a screen is opened.
 
-const VERSION = '2026-12-14 d';
+const VERSION = '2026-12-14 e';
 
 const APP = `phone-app-${VERSION}`;
 const WORDS = 'phone-words-1'; // also in js/offline.js; count up when recordings are replaced
@@ -111,7 +111,9 @@ async function word(request, url) {
   const address = url.origin + url.pathname;
   let whole = await found(cache, address);
   if (!whole) {
-    whole = await fetch(address); // the whole file, also when only a part was asked for
+    // The whole file, also when only a part was asked for. "reload": not the
+    // browser's own copy, which may be a part kept from an earlier playback.
+    whole = await fetch(address, { cache: 'reload' });
     if (whole.status !== 200) return whole;
     await cache.put(address, whole.clone());
   }
