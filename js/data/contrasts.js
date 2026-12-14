@@ -52,6 +52,11 @@ export const CONTRASTS = [
     note: 'For "hot" the jaw is open and the sound sits at the back. For "hut" the mouth is half closed and relaxed.',
     groups: [['hot', 'hut'], ['lock', 'luck'], ['cop', 'cup'], ['boss', 'bus'], ['not', 'nut'], ['shot', 'shut']],
   },
+  {
+    id: 'eye-l', cat: 'vowels', label: '/aɪ/ before /l/ and /r/', focus: ['eye', 'l'], l1: ['zh'],
+    note: 'Say "tie" first, then lift the tongue tip to the ridge behind the top teeth: "tie-l". Without the glide, "tile" turns into "tall"; without the tongue tip, it turns into "tie". "tired" is "tie" plus a weak "uhd".',
+    groups: [['tile', 'tie', 'tall'], ['smile', 'small', 'smell'], ['mile', 'my'], ['pile', 'pie'], ['file', 'fall', 'fell'], ['tired', 'tied'], ['fire', 'far', 'fear']],
+  },
 
   // ---- consonants ---------------------------------------------------------
   {
