@@ -1,9 +1,12 @@
 // The only file that talks to speech APIs:
-//   speak()  — text to speech
-//   listen() — speech to text
+//   sayWord() — play the recording of a word
+//   speak()   — text to speech
+//   listen()  — speech to text
 //
-// Words are read out with the browser's voices (SpeechSynthesis). For speech to
-// text there are two engines:
+// Every word has a recording in audio/ (a generated voice, see
+// tools/make-clips.mjs). The browser's voices (SpeechSynthesis) are the backup
+// when a recording cannot be played; on a phone they are poor at single words.
+// For speech to text there are two engines:
 //   'browser'  the browser's own SpeechRecognition (Chrome, Edge, Safari on a Mac)
 //   'device'   the app records the word itself and a small speech model in the
 //              page turns it into text (recorder.js, recognizer.js). Used on
@@ -22,7 +25,7 @@ const synth = globalThis.speechSynthesis ?? null;
 const Recognition = globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition ?? null;
 
 /** Shown in the troubleshooting log, to tell which version of the app is running. */
-export const VERSION = '2026-12-14 b';
+export const VERSION = '2026-12-14 c';
 
 const userAgent = globalThis.navigator?.userAgent ?? '';
 // Safari, and every browser on iPhone and iPad (they all use Safari's engine).
@@ -31,6 +34,9 @@ const appleWebKit = /AppleWebKit/.test(userAgent) && !/Chrome|Chromium|Edg\/|And
 const appleMobile = appleWebKit && (/iPhone|iPad|iPod/.test(userAgent) || (globalThis.navigator?.maxTouchPoints ?? 0) > 1);
 
 const host = typeof globalThis.claude?.use === 'function' ? globalThis.claude : null;
+// One player for all recordings: once a tap has started it, an iPhone lets the
+// app play further words by itself (the next question of a listening round).
+const player = !host && typeof globalThis.Audio === 'function' ? new Audio() : null;
 let dictation = null; // host speech to text; arrives a moment after the page loads
 let hostVoice = null; // host text to speech
 let hostVoiceUsed = false;
@@ -87,7 +93,7 @@ function engine() {
 }
 
 export const canListen = () => (host ? !!dictation : !!engine());
-export const canSpeak = () => !!synth || !!hostVoice;
+export const canSpeak = () => !!player || !!synth || !!hostVoice;
 
 /** Why the microphone check is missing, in words for the learner. */
 export const listenHelp = () =>
@@ -255,7 +261,48 @@ export function speak(text, { slow = false } = {}) {
   return true;
 }
 
+// ---- recorded words -----------------------------------------------------------
+
+const SLOW = 0.65; // the "slow" button stretches the recording; the pitch stays the same
+const noClip = new Set(); // recordings that could not be played, as "uk/word"
+let playing = 0; // counts the recordings started, to tell the newest from older ones
+
+/**
+ * Say a word of the lexicon: its recording in the chosen accent, or the
+ * browser's voice reading `text` when there is no recording.
+ */
+export function sayWord(word, { slow = false, text = word } = {}) {
+  const accent = settings.accent === 'us' ? 'us' : 'uk';
+  const key = `${accent}/${word}`;
+  if (!player || noClip.has(key)) return speak(text, { slow });
+
+  if (busy()) synth.cancel();
+  current = null;
+  const mine = ++playing;
+  const backup = (why, forget) => {
+    if (mine !== playing) return; // a newer word has taken over
+    playing++;
+    if (forget) noClip.add(key);
+    log(`voice: the recording did not play (${why}), using the browser's voice`);
+    speak(text, { slow });
+  };
+  player.onended = () => log('voice: recording finished');
+  player.onerror = () => backup('not loaded', true);
+  player.src = new URL(`../audio/${key}.mp3`, import.meta.url).href;
+  player.preservesPitch = true;
+  player.defaultPlaybackRate = slow ? SLOW : 1; // loading a new file resets playbackRate to this
+  player.playbackRate = slow ? SLOW : 1;
+  log(`voice: play the recording of "${word}" (${accent}${slow ? ', slowly' : ''})`);
+  player.play()?.catch((error) => {
+    if (error.name === 'AbortError') return; // replaced by a newer word, or stopped
+    backup(error.name, error.name !== 'NotAllowedError');
+  });
+  return true;
+}
+
 export function stopSpeaking() {
+  if (player && !player.paused) player.pause();
+  playing++;
   if (busy()) synth.cancel();
   current = null;
   if (hostVoiceUsed) {
@@ -576,6 +623,7 @@ if (host) {
 export const speechSummary = () =>
   [
     `speech output: ${synth ? `${voices.length} voices, ${voicesForAccent().length} for ${langOf()}` : 'none'}`,
+    `words: ${player ? 'recordings' : 'the voice above'}`,
     `speech recognition: ${listenEngine() ?? 'none'}`,
     `version ${VERSION}`,
     appleWebKit ? 'Safari engine' : '',

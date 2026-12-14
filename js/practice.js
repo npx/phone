@@ -3,14 +3,14 @@
 
 import { h, icon, L1_NAMES } from './ui.js';
 import { to } from './routes.js';
-import { speak, listen, stopListening, canListen } from './speech.js';
+import { sayWord, listen, stopListening, canListen } from './speech.js';
 import { judge, explain } from './score.js';
 import { MODEL_SIZE } from './recognizer.js';
 import { ipaOf, display } from './data/lexicon.js';
 import { phonemeBySymbol } from './data/phonemes.js';
 import { settings } from './store.js';
 
-export const say = (word, slow = false) => speak(display(word), { slow });
+export const say = (word, slow = false) => sayWord(word, { slow, text: display(word) });
 export const ipa = (word) => `/${ipaOf(word, settings.accent)}/`;
 
 /** Speaker button plus a "slow" button for one word. */
